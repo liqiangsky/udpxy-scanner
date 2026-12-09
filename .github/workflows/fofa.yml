@@ -1,9 +1,10 @@
 name: FOFA Scanner
 
 on:
-  # 1. 每小时执行一次
+  # 1.每 1.5 小时执行一次（用两个 cron 表达式实现）
   schedule:
-    - cron: '18 * * * *'
+    - cron: '18 */3 * * *'
+    - cron: '48 1-23/3 * * *'
 
   # 2. 允许手动触发
   workflow_dispatch:
