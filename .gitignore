@@ -34,3 +34,15 @@ web/dist/
 
 # Data exports
 backup.sql
+
+# Android
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+
+# 本地构建工具链、调试残留与 AI 工具工作树（不入库）
+.claude/
+.build-tools/
