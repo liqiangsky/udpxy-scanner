@@ -36,7 +36,16 @@ object Reporter {
     /** 一次性结果事件：后台上报完成时发出，供顶层弹 Toast；消费后置空。 */
     data class PushEvent(val ok: Boolean, val message: String, val at: Long)
 
-    private data class GroupFile(val path: String, val body: String, val label: String)
+    private data class GroupFile(
+        val path: String,
+        val body: String,
+        val label: String,
+        val slug: String = "",
+        val region: String = "",
+        val operator: String = "",
+        val operatorCode: String = "",
+        val count: Int = 0,
+    )
 
     private const val API = "https://api.github.com"
 
@@ -133,13 +142,14 @@ object Reporter {
     }
 
     private suspend fun doPush(db: LocalDb, repo: String, token: String): Result {
+        val exportedAt = System.currentTimeMillis() / 1000
         val groups = withContext(LocalDb.DbIo) {
             val hosts = db.allHosts()
             if (hosts.isEmpty()) return@withContext null
-            val exportedAt = System.currentTimeMillis() / 1000
             hosts.groupBy { it.region to it.operator }.map { (key, list) ->
                 val (region, operator) = key
-                val slug = "${regionSlug(region)}-${operatorCode(operator)}"
+                val opCode = operatorCode(operator)
+                val slug = "${regionSlug(region)}-$opCode"
                 val arr = JSONArray()
                 list.forEach { h ->
                     arr.put(
@@ -161,9 +171,39 @@ object Reporter {
                     put("count", list.size)
                     put("hosts", arr)
                 }
-                GroupFile("data/$slug.json", body.toString(), "$region $operator")
+                GroupFile(
+                    path = "data/$slug.json",
+                    body = body.toString(),
+                    label = "$region $operator",
+                    slug = slug,
+                    region = region,
+                    operator = operator,
+                    operatorCode = opCode,
+                    count = list.size,
+                )
             }
         } ?: return Result(false, "没有可上报的主机")
+
+        // 索引清单：本次有哪些地区+运营商分组、各多少主机、对应哪个文件，供 H5 先读索引再按 file 加载分组
+        val indexBody = JSONObject().apply {
+            put("exportedAt", exportedAt)
+            put("totalHosts", groups.sumOf { it.count })
+            put("totalGroups", groups.size)
+            put("groups", JSONArray().apply {
+                groups.sortedBy { it.slug }.forEach { g ->
+                    put(JSONObject().apply {
+                        put("slug", g.slug)
+                        put("region", g.region)
+                        put("operator", g.operator)
+                        put("operatorCode", g.operatorCode)
+                        put("count", g.count)
+                        put("file", g.path)
+                    })
+                }
+            })
+        }
+        val indexFile = GroupFile(path = "data/index.json", body = indexBody.toString(), label = "index")
+        val files = groups + indexFile
 
         return withContext(Dispatchers.IO) {
             val branch = fetchDefaultBranch(repo, token)
@@ -172,8 +212,8 @@ object Reporter {
             // 引用在上报期间被移动（单人使用概率极低）时，重新取基线再整批提交一次
             var lastError = "未知错误"
             repeat(2) { attempt ->
-                when (val outcome = commitAll(repo, token, branch, groups)) {
-                    is CommitOutcome.Ok -> return@withContext Result(true, "已更新 ${groups.size} 个分组文件")
+                when (val outcome = commitAll(repo, token, branch, files)) {
+                    is CommitOutcome.Ok -> return@withContext Result(true, "已更新 ${groups.size} 个分组文件和索引")
                     is CommitOutcome.Conflict -> lastError = outcome.message
                     is CommitOutcome.Fail -> return@withContext Result(false, outcome.message)
                 }
@@ -271,7 +311,7 @@ object Reporter {
         // 5. 建一个提交，父提交即基线（空仓库没有父提交）
         val parents = JSONArray().apply { latestCommit?.let { put(it) } }
         val commitPayload = JSONObject().apply {
-            put("message", "update ${groups.size} report snapshot(s)")
+            put("message", "update ${groups.size} report file(s)")
             put("tree", newTree)
             put("parents", parents)
         }

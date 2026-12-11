@@ -157,7 +157,7 @@ fun ReportConfigPage(onDismiss: () -> Unit, snackbar: SnackbarHostState) {
                             enabled = !pushing,
                         ) { doPush() }
                         Text(
-                            "仅上报主机记录，按 地区+运营商 分成 省份拼音-运营商.json（如 shanxi-telecom.json）。",
+                            "仅上报主机记录：按 地区+运营商 分成 省份拼音-运营商.json（如 shanxi-telecom.json），另生成 data/index.json 索引清单。",
                             style = MaterialTheme.typography.bodySmall,
                             color = Ios.secondaryLabel(),
                         )

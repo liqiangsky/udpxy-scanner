@@ -102,6 +102,7 @@
 - **本地校验**（不写上报记录）：Token 为空提示「未填写 GitHub Token」；仓库格式不是 `owner/repo` 提示格式错误；上报中提示「正在上报中，请勿重复提交」。
 - **上报口径**：只上报主机记录，按「地区 + 运营商」分组，每组一个 JSON，路径 `data/{省份拼音}-{运营商code}.json`（如 `shanxi-telecom.json`；陕西 `shaanxi` 与山西 `shanxi` 区分；运营商：电信 `telecom`、联通 `unicom`、移动 `mobile`；未匹配地区用 `region-other`、运营商用 `other`）。
 - **JSON 内容**：每条主机只带 `host`、`region`、`operator`、`channelName`、`target`、`createdAt`、`updatedAt`；文件头含 `region`、`operator`、`exportedAt`、`count`、`hosts`。这些 JSON 供最终 H5 网页使用，PC 端不依赖。
+- **索引文件** `data/index.json`：本次上报的清单与统计——`exportedAt`、`totalHosts`、`totalGroups`、`groups` 数组（每项 `slug`、`region`、`operator`、`operatorCode`、`count`、`file`），按 slug 排序；H5 先读索引，再按 `file` 加载对应分组数据。
 - **提交方式**：走 Git Data API——本次所有分组文件各自建 blob，合成一棵新目录树，**一次上报只产生一个 commit** 更新到默认分支；本次已无主机记录的旧分组 JSON 在同一 commit 中删除（仅删除 `data/` 前缀下的文件；基线目录树读不到时安全保留、不误删）；引用在上报期间被移动时，最多重新取基线整批提交一次；主机池为空时返回「没有可上报的主机」。
 - **结果与记录**：成功/失败由 `Reporter.pushEvent` 送到根节点弹 HUD（成功「上报成功」，失败「上报失败：原因」）；完成时间与结果写入本机库；Token 只存本设备，不复用 PC 本地推送的 key。网络超时：连接 10 秒、读取 15 秒。
 
