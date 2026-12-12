@@ -71,15 +71,22 @@ object Notifier {
         ScanEngine.subQueuedIds.value.size,
     ) ?: if (pipelineRunning) pipelineNotification() else null
 
-    /** 流水线常驻阶段通知：引擎空闲的阶段（如等待复测 / 上报）也保持前台优先级。 */
-    fun postPipeline(phase: String, detail: String) {
+    /**
+     * 流水线常驻阶段通知：引擎空闲的阶段（如等待复测 / 上报）也保持前台优先级。
+     * @param startService 为 true 时拉起本应用的前台服务；定时任务由 WorkManager 把 Worker
+     *   自身提升为前台服务，传 false 避免再启动第二个前台服务。
+     */
+    fun postPipeline(phase: String, detail: String, startService: Boolean = true) {
         pipelineRunning = true
         pipelinePhase = phase
         pipelineDetail = detail
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        app.startForegroundService(Intent(app, ScanService::class.java))
+        if (startService) app.startForegroundService(Intent(app, ScanService::class.java))
         nm.notify(NOTIF_ID, pipelineNotification())
     }
+
+    /** 供定时任务把 Worker 提升为前台服务时使用的初始通知（同通知 ID，后续由阶段通知更新）。 */
+    fun placeholderPipelineNotification(): Notification = pipelineNotification()
 
     /** 流水线结束：解除常驻通知；若引擎也空闲则停掉前台服务。 */
     fun clearPipeline() {

@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import com.udpxyscanner.app.data.AutoScheduler
 import com.udpxyscanner.app.data.Notifier
 import com.udpxyscanner.app.data.ScanEngine
 import com.udpxyscanner.app.ui.AppRoot
@@ -22,6 +23,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         ScanEngine.init(applicationContext)
         Notifier.init(applicationContext)
+        AutoScheduler.sync(applicationContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }

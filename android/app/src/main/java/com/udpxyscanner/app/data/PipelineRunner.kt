@@ -21,7 +21,10 @@ import kotlinx.coroutines.withContext
  * - 上报未配置 Token / 仓库时跳过上报并在记录注明；上报失败只记原因，已入库的扫描复测数据不回滚；
  * - 被系统取消（进程被杀）时保留 running 记录，供下次启动做中断残留检测。
  *
- * 第 3 步只提供手动触发；定时调度由后续步骤接入。
+ * 两条触发路径：
+ * - [start] 手动触发：在独立协程里跑，本应用前台服务保活；
+ * - [execute] 定时任务触发：在 Worker 自己的协程里挂起跑完，前台身份由 WorkManager 持有，
+ *   不再启动第二个前台服务。
  */
 object PipelineRunner {
 
@@ -35,13 +38,13 @@ object PipelineRunner {
 
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
 
-    /** 启动一轮流水线；返回 false 表示已有一轮在跑。 */
+    /** 手动触发一轮流水线；返回 false 表示已有一轮在跑。 */
     fun start(appContext: Context, trigger: String): Boolean {
         if (!_running.compareAndSet(false, true)) return false
         val app = appContext.applicationContext
         scope.launch {
             try {
-                runPipeline(app, trigger)
+                run(app, trigger, holdForegroundByCaller = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -53,12 +56,34 @@ object PipelineRunner {
         return true
     }
 
-    private suspend fun runPipeline(app: Context, trigger: String) {
+    /**
+     * 供定时任务在 Worker 协程内直接执行整轮流水线并挂起等待结束；返回 false 表示已有一轮在跑。
+     * 前台服务身份由调用方（WorkManager）持有，本编排器不再自行拉起 [com.udpxyscanner.app.ScanService]。
+     */
+    suspend fun execute(appContext: Context, trigger: String): Boolean {
+        if (!_running.compareAndSet(false, true)) return false
+        val app = appContext.applicationContext
+        try {
+            run(app, trigger, holdForegroundByCaller = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.e("流水线未捕获异常：${e.message}")
+        } finally {
+            _running.value = false
+        }
+        return true
+    }
+
+    private suspend fun run(app: Context, trigger: String, holdForegroundByCaller: Boolean) {
         // 服务单独拉起、进程内还没走 MainActivity 时兜底初始化引擎 / 通知 / 数据库
         ScanEngine.init(app)
         Notifier.init(app)
         val db = LocalDb.get(app)
         acquireWakeLock(app)
+
+        // 定时路径的前台身份由 Worker 持有；手动路径由本应用 ScanService 保活。
+        val startOwnService = !holdForegroundByCaller
 
         var recordId = 0L
         var interrupted = false
@@ -78,7 +103,7 @@ object PipelineRunner {
                 db.subscriptions().filter { it.enabled && it.url.isNotBlank() }.map { it.id }
             }
             subs = subIds.size
-            Notifier.postPipeline("拉取订阅", if (subs > 0) "$subs 个订阅" else "无可拉取订阅")
+            Notifier.postPipeline("拉取订阅", if (subs > 0) "$subs 个订阅" else "无可拉取订阅", startOwnService)
             withContext(LocalDb.DbIo) {
                 db.updateRunProgress(recordId, "拉取订阅", subs, scanned, rechecked, reported, skipped)
             }
@@ -91,7 +116,7 @@ object PipelineRunner {
 
             // 2) 扫描全部启用配置
             val cfgIds = withContext(LocalDb.DbIo) { db.enabledConfigIds() }
-            Notifier.postPipeline("扫描", if (cfgIds.isNotEmpty()) "${cfgIds.size} 个配置" else "无启用配置")
+            Notifier.postPipeline("扫描", if (cfgIds.isNotEmpty()) "${cfgIds.size} 个配置" else "无启用配置", startOwnService)
             withContext(LocalDb.DbIo) {
                 db.updateRunProgress(recordId, "扫描", subs, scanned, rechecked, reported, skipped)
             }
@@ -104,7 +129,7 @@ object PipelineRunner {
             scanned = withContext(LocalDb.DbIo) { db.counts().hosts }
 
             // 3) 主机复测
-            Notifier.postPipeline("主机复测", "校验主机池")
+            Notifier.postPipeline("主机复测", "校验主机池", startOwnService)
             withContext(LocalDb.DbIo) {
                 db.updateRunProgress(recordId, "主机复测", subs, scanned, rechecked, reported, skipped)
             }
@@ -117,11 +142,11 @@ object PipelineRunner {
             val token = withContext(LocalDb.DbIo) { db.setting(LocalDb.KEY_REPORT_TOKEN) }
             if (repo.isBlank() || token.isBlank()) {
                 skipped++
-                Notifier.postPipeline("上报", "未配置仓库或 Token，跳过上报")
+                Notifier.postPipeline("上报", "未配置仓库或 Token，跳过上报", startOwnService)
                 message = "完成（未配置上报，已跳过）"
                 AppLog.w("未配置上报仓库 / Token，本次跳过上报")
             } else {
-                Notifier.postPipeline("上报", "推送到 GitHub")
+                Notifier.postPipeline("上报", "推送到 GitHub", startOwnService)
                 reported = withContext(LocalDb.DbIo) { db.counts().hosts }
                 val res = Reporter.pushOnce(db, repo, token, persist = true)
                 if (res.ok) {
@@ -135,7 +160,7 @@ object PipelineRunner {
                 db.updateRunProgress(recordId, "结束", subs, scanned, rechecked, reported, skipped)
             }
         } catch (e: CancellationException) {
-            // 保留 running 记录与最后心跳，供下次启动识别“上次可能被系统中断”
+            // 保留 running 记录与最后心跳，供下次启动识别“上次可能被中断”
             interrupted = true
             AppLog.w("流水线被取消，保留运行记录供中断检测")
             throw e
