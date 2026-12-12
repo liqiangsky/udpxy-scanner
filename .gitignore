@@ -28,6 +28,8 @@ Thumbs.db
 # Node
 web/node_modules/
 web/dist/
+worker/node_modules/
+worker/.wrangler/
 
 # Docker
 .docker/
