@@ -1,7 +1,7 @@
 # Cloudflare Worker 配置：UDPXY Scanner 上报中转
 # 部署见 README.md。机密（secret）不要写在这里，用 `wrangler secret put` 配置。
 
-name = "udpxy-report-worker"
+name = 'udpxy-scanner'
 main = "src/index.js"
 compatibility_date = "2025-06-01"
 
