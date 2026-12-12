@@ -992,7 +992,7 @@ class LocalDb private constructor(context: Context) :
         val id = db.insert("run_record", null, values)
         db.execSQL(
             "DELETE FROM run_record WHERE id NOT IN " +
-                "(SELECT id FROM run_record ORDER BY id DESC $RUN_RECORD_LIMIT)"
+                "(SELECT id FROM run_record ORDER BY id DESC LIMIT $RUN_RECORD_LIMIT)"
         )
         id
     }

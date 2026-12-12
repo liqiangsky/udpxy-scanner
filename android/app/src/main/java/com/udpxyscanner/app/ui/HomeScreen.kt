@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.udpxyscanner.app.data.AppLog
 import com.udpxyscanner.app.data.Counts
 import com.udpxyscanner.app.data.LocalDb
+import com.udpxyscanner.app.data.PipelineRunner
 import com.udpxyscanner.app.data.ScanEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -64,6 +65,7 @@ fun HomeScreen(snackbar: SnackbarHostState, onOpenLogs: () -> Unit, onNavigate: 
     val scan by ScanEngine.scanState.collectAsState()
     val subsRunning by ScanEngine.subsRunning.collectAsState()
     val subRuns by ScanEngine.subRuns.collectAsState()
+    val pipelineRunning by PipelineRunner.running.collectAsState()
     val logs by AppLog.lines.collectAsState()
 
     LaunchedEffect(Unit) {
@@ -209,6 +211,21 @@ fun HomeScreen(snackbar: SnackbarHostState, onOpenLogs: () -> Unit, onNavigate: 
                                             snackbar.showSnackbar("开始拉取")
                                         }
                                     }
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            IosSecondaryButton(
+                                if (pipelineRunning) "后台任务运行中…" else "立即跑一次（自动流程）",
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !pipelineRunning,
+                                icon = Icons.Outlined.PlayArrow,
+                            ) {
+                                val started = PipelineRunner.start(context, "manual")
+                                scope.launch {
+                                    snackbar.showSnackbar(
+                                        if (started) "已开始：拉订阅 → 扫描 → 复测 → 上报" else "后台任务已在运行"
+                                    )
                                 }
                             }
                         }

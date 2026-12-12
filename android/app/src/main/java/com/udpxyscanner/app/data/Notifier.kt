@@ -19,8 +19,13 @@ import com.udpxyscanner.app.ScanService
  */
 object Notifier {
     internal const val NOTIF_ID = 1001
+    private const val RESULT_NOTIF_ID = 1002
     private const val CHANNEL = "scan_status"
     private lateinit var app: Context
+
+    @Volatile private var pipelineRunning = false
+    @Volatile private var pipelinePhase = ""
+    @Volatile private var pipelineDetail = ""
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -58,13 +63,68 @@ object Notifier {
         nm.notify(NOTIF_ID, notification)
     }
 
-    /** 供前台服务启动时取当前最新通知；全部空闲返回 null。 */
+    /** 供前台服务启动时取当前最新通知；引擎与流水线都空闲返回 null。 */
     fun latestNotification(): Notification? = buildNotification(
         ScanEngine.scanState.value,
         ScanEngine.subsRunning.value,
         ScanEngine.subRuns.value,
         ScanEngine.subQueuedIds.value.size,
-    )
+    ) ?: if (pipelineRunning) pipelineNotification() else null
+
+    /** 流水线常驻阶段通知：引擎空闲的阶段（如等待复测 / 上报）也保持前台优先级。 */
+    fun postPipeline(phase: String, detail: String) {
+        pipelineRunning = true
+        pipelinePhase = phase
+        pipelineDetail = detail
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        app.startForegroundService(Intent(app, ScanService::class.java))
+        nm.notify(NOTIF_ID, pipelineNotification())
+    }
+
+    /** 流水线结束：解除常驻通知；若引擎也空闲则停掉前台服务。 */
+    fun clearPipeline() {
+        pipelineRunning = false
+        if (!ScanEngine.scanState.value.running && !ScanEngine.subsRunning.value) {
+            val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID)
+            app.stopService(Intent(app, ScanService::class.java))
+        }
+    }
+
+    /** 一轮流水线结束后的一次性结果通知（不常驻，点击进入 App）。 */
+    fun postResult(ok: Boolean, message: String) {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val intent = PendingIntent.getActivity(
+            app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = if (message.isBlank()) if (ok) "完成" else "有失败" else message
+        val n = NotificationCompat.Builder(app, CHANNEL)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(if (ok) "后台任务完成" else "后台任务结束：有失败")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(intent)
+            .build()
+        nm.notify(RESULT_NOTIF_ID, n)
+    }
+
+    private fun pipelineNotification(): Notification {
+        val text = listOf(pipelinePhase, pipelineDetail).filter { it.isNotBlank() }.joinToString(" · ")
+        val intent = PendingIntent.getActivity(
+            app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(app, CHANNEL)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("后台任务运行中")
+            .setContentText(text.ifBlank { "处理中" })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text.ifBlank { "处理中" }))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(intent)
+            .setProgress(0, 0, true)
+            .build()
+    }
 
     private fun buildNotification(
         scan: ScanEngine.ScanState,
