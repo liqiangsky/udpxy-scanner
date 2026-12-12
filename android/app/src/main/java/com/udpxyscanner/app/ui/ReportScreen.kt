@@ -37,7 +37,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 数据上报配置页（独立于扫描参数保存）。
- * GitHub 仓库与 Token 保存在本机；上报由 Reporter 独立后台协程执行，退出本页不会中断，
+ * 上报接口地址与密钥保存在本机；上报由 Reporter 独立后台协程执行，退出本页不会中断，
  * 重进页面会恢复「上报中 / 上次上报时间与结果」状态。
  */
 @Composable
@@ -46,8 +46,8 @@ fun ReportConfigPage(onDismiss: () -> Unit, snackbar: SnackbarHostState) {
     val db = remember { LocalDb.get(context) }
     val scope = rememberCoroutineScope()
 
-    var repo by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf("") }
+    var endpoint by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
     var dbLastAt by remember { mutableStateOf(0L) }
     var dbLastResult by remember { mutableStateOf("") }
 
@@ -59,8 +59,8 @@ fun ReportConfigPage(onDismiss: () -> Unit, snackbar: SnackbarHostState) {
 
     suspend fun reload() = withContext(LocalDb.DbIo) {
         try {
-            repo = db.setting(LocalDb.KEY_REPORT_REPO)
-            token = db.setting(LocalDb.KEY_REPORT_TOKEN)
+            endpoint = db.setting(LocalDb.KEY_REPORT_ENDPOINT)
+            secret = db.setting(LocalDb.KEY_REPORT_SECRET)
             dbLastAt = db.setting(LocalDb.KEY_REPORT_LAST_AT, "0").toLongOrNull() ?: 0L
             dbLastResult = db.setting(LocalDb.KEY_REPORT_RESULT)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -70,21 +70,21 @@ fun ReportConfigPage(onDismiss: () -> Unit, snackbar: SnackbarHostState) {
         }
     }
 
-    /** 只保存仓库与 Token 到本机，不触发上报。 */
+    /** 只保存接口地址与密钥到本机，不触发上报。 */
     fun saveConfig() {
         if (pushing) return
         scope.launch {
-            val r = repo.trim()
-            val t = token.trim()
+            val e = endpoint.trim()
+            val s = secret.trim()
             when {
-                r.isEmpty() -> snackbar.showSnackbar("请填写 GitHub 仓库")
-                t.isEmpty() -> snackbar.showSnackbar("请填写 GitHub Token")
+                e.isEmpty() -> snackbar.showSnackbar("请填写上报接口地址")
+                s.isEmpty() -> snackbar.showSnackbar("请填写接口密钥")
                 else -> {
                     withContext(LocalDb.DbIo) {
                         db.setSettings(
                             mapOf(
-                                LocalDb.KEY_REPORT_REPO to r,
-                                LocalDb.KEY_REPORT_TOKEN to t,
+                                LocalDb.KEY_REPORT_ENDPOINT to e,
+                                LocalDb.KEY_REPORT_SECRET to s,
                             )
                         )
                     }
@@ -96,12 +96,12 @@ fun ReportConfigPage(onDismiss: () -> Unit, snackbar: SnackbarHostState) {
 
     fun doPush() {
         if (pushing) return
-        val bad = Reporter.check(repo, token)
+        val bad = Reporter.check(endpoint, secret)
         if (bad != null) {
             scope.launch { snackbar.showSnackbar(bad.message) }
             return
         }
-        Reporter.start(db, repo, token)
+        Reporter.start(db, endpoint, secret)
     }
 
     LaunchedEffect(Unit) { reload() }
@@ -120,7 +120,7 @@ fun ReportConfigPage(onDismiss: () -> Unit, snackbar: SnackbarHostState) {
             Column(Modifier.weight(1f)) {
                 Text("数据上报", style = MaterialTheme.typography.titleLarge, color = Ios.label())
                 Text(
-                    "GitHub 仓库与 Token 保存在本机",
+                    "上报接口与密钥保存在本机，GitHub 凭证由 Worker 保管",
                     style = MaterialTheme.typography.bodySmall,
                     color = Ios.secondaryLabel(),
                 )
@@ -144,8 +144,8 @@ fun ReportConfigPage(onDismiss: () -> Unit, snackbar: SnackbarHostState) {
                             subtitle = if (lastAt > 0) "${formatTime(lastAt)} · ${lastResult.ifBlank { "—" }}" else "尚未上报",
                         )
                         IosDivider(inset = 0)
-                        IosTextField("GitHub 仓库（owner/repo）", repo, { repo = it }, placeholder = "如 myname/udpxy-hosts")
-                        IosTextField("GitHub Token", token, { token = it }, placeholder = "有 Contents 读写权限，仅保存在本设备")
+                        IosTextField("上报接口地址（Cloudflare Worker）", endpoint, { endpoint = it }, placeholder = "https://your-worker.your-account.workers.dev")
+                        IosTextField("接口密钥", secret, { secret = it }, placeholder = "与 Worker 环境变量 REPORT_SECRET 一致")
                         IosSecondaryButton(
                             "保存配置",
                             modifier = Modifier.fillMaxWidth(),

@@ -1,0 +1,20 @@
+# Cloudflare Worker 配置：UDPXY Scanner 上报中转
+# 部署见 README.md。机密（secret）不要写在这里，用 `wrangler secret put` 配置。
+
+name = "udpxy-report-worker"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+
+# 普通配置：目标分支。留空时代码默认 main。
+[vars]
+GITHUB_BRANCH = "main"
+
+# 需要通过 `wrangler secret put` 配置的机密（不入库）：
+#   REPORT_SECRET  App 请求头 X-Api-Key 的共享密钥，与 App 上报页填写的「接口密钥」一致
+#   GITHUB_TOKEN   GitHub 细粒度 Token，仅授权本仓库 Contents 读写
+#   GITHUB_REPO    目标仓库，格式 owner/repo，例如 liqiangsky/udpxy-scanner
+#
+# 配置示例（在 worker/ 目录下执行）：
+#   wrangler secret put REPORT_SECRET
+#   wrangler secret put GITHUB_TOKEN
+#   wrangler secret put GITHUB_REPO

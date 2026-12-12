@@ -101,9 +101,11 @@ class LocalDb private constructor(context: Context) :
         const val KEY_JANITOR_CRON = "janitor_cron"
         /** PC 端本地仓库推送遗留的密钥，App 内上报功能不使用。 */
         const val KEY_PUSH_API_KEY = "push_api_key"
-        // App 内主机数据上报（设置页）独立配置，与上面的 PC 本地推送分开存储。
-        const val KEY_REPORT_REPO = "report_repo"
-        const val KEY_REPORT_TOKEN = "report_token"
+        // App 内主机数据上报（设置页）独立配置，只保存在本机。
+        // App 只把聚合好的文件清单 POST 到自建 Cloudflare Worker，由 Worker 再调 GitHub 提交；
+        // GitHub 仓库与 Token 不下发到 App，这里只存 Worker 接口地址与接口密钥。
+        const val KEY_REPORT_ENDPOINT = "report_endpoint"
+        const val KEY_REPORT_SECRET = "report_secret"
         const val KEY_REPORT_LAST_AT = "report_last_at"
         const val KEY_REPORT_RESULT = "report_result"
         const val KEY_SEED_IMPORTED = "seed_imported"

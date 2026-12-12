@@ -123,7 +123,7 @@ fun SettingsScreen(snackbar: SnackbarHostState, onOpenLogs: () -> Unit, onOpenRe
                 IosGroup("数据上报") {
                     IosRow(
                         "上报配置",
-                        subtitle = "GitHub 仓库、Token 与主机上报",
+                        subtitle = "上报接口、密钥与主机上报",
                         onClick = onOpenReport,
                         trailing = { Text("›", style = MaterialTheme.typography.titleLarge, color = Ios.tertiaryLabel()) },
                     )
