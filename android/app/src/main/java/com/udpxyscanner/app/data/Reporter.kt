@@ -21,7 +21,7 @@ import java.nio.charset.StandardCharsets
  * - 只上报主机记录，按「地区 + 运营商」分组，每组一个 JSON 文件；
  * - 文件名 `{省份拼音}-{运营商英文}.json`，如 `shanxi-telecom.json`，内容即该分组的主机；
  * - 每条主机只带：host、region、operator、channelName、target、createdAt、updatedAt；
- * - 仓库与 Token 由用户在设置里填写，只保存在本机；不复用 PC 本地推送的 push_api_key。
+ * - 仓库与 Token 由用户在设置里填写，只保存在本机。
  *
  * 写入走 Git Data API：本次要更新的所有文件先各自建成 blob，再合成一棵新目录树、
  * 一次提交（commit）更新到默认分支——**一次上报只产生一个 commit**，而不是每个文件一个提交。

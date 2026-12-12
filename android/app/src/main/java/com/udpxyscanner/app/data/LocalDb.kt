@@ -30,7 +30,6 @@ data class SubItem(
     val url: String = "",
     val type: String = "api",
     val enabled: Boolean = true,
-    val fetchCron: String = "",
     val lastFetchAt: Long? = null,
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
@@ -91,17 +90,13 @@ class LocalDb private constructor(context: Context) :
 
     companion object {
         private const val DB_NAME = "udpxy_scanner.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
         private const val SEED_ASSET = "local_seed.json"
 
         const val KEY_CONCURRENCY = "concurrency"
         const val KEY_TIMEOUT = "timeout"
         const val KEY_CONFIG_DELAY = "config_delay"
-        const val KEY_SCAN_CRON = "scan_cron"
-        const val KEY_JANITOR_CRON = "janitor_cron"
-        /** PC 端本地仓库推送遗留的密钥，App 内上报功能不使用。 */
-        const val KEY_PUSH_API_KEY = "push_api_key"
-        // App 内主机数据上报（设置页）独立配置，与上面的 PC 本地推送分开存储。
+        // App 内主机数据上报（设置页）独立配置，只保存在本机。
         const val KEY_REPORT_REPO = "report_repo"
         const val KEY_REPORT_TOKEN = "report_token"
         const val KEY_REPORT_LAST_AT = "report_last_at"
@@ -158,7 +153,6 @@ class LocalDb private constructor(context: Context) :
                 url TEXT NOT NULL DEFAULT '',
                 type TEXT NOT NULL DEFAULT 'api',
                 enabled INTEGER NOT NULL DEFAULT 1,
-                fetch_cron TEXT NOT NULL DEFAULT '',
                 last_fetch_at INTEGER,
                 created_at INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL DEFAULT 0)"""
@@ -209,6 +203,7 @@ class LocalDb private constructor(context: Context) :
         if (oldVersion < 2) dropGeoColumns(db)
         if (oldVersion < 3) backfillConfigRegions(db)
         if (oldVersion < 4) backfillHostRegions(db)
+        if (oldVersion < 5) dropSubscriptionCron(db)
     }
 
     /** v4：主机没有地区时，用同运营商、同频道的配置地区补上。 */
@@ -287,6 +282,30 @@ class LocalDb private constructor(context: Context) :
         }
     }
 
+    /** v5：删除订阅表不再使用的 fetch_cron 列，保留订阅与主机数据。 */
+    private fun dropSubscriptionCron(db: SQLiteDatabase) {
+        fun hasColumn(table: String, column: String): Boolean =
+            db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+                var found = false
+                while (c.moveToNext()) if (c.getString(1) == column) found = true
+                found
+            }
+        if (hasColumn("subscription", "fetch_cron")) {
+            db.execSQL(
+                "CREATE TABLE subscription_new (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, " +
+                    "uid TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT 'api', " +
+                    "enabled INTEGER NOT NULL DEFAULT 1, last_fetch_at INTEGER, " +
+                    "created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)"
+            )
+            db.execSQL(
+                "INSERT INTO subscription_new(id, name, uid, url, type, enabled, last_fetch_at, created_at, updated_at) " +
+                    "SELECT id, name, uid, url, type, enabled, last_fetch_at, created_at, updated_at FROM subscription"
+            )
+            db.execSQL("DROP TABLE subscription")
+            db.execSQL("ALTER TABLE subscription_new RENAME TO subscription")
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun <T> query(sql: String, args: Array<String> = emptyArray(), map: (Cursor) -> T): List<T> =
@@ -305,9 +324,9 @@ class LocalDb private constructor(context: Context) :
 
     private fun subFrom(c: Cursor) = SubItem(
         id = c.getLong(0), name = c.getString(1), uid = c.getString(2), url = c.getString(3),
-        type = c.getString(4), enabled = c.getInt(5) == 1, fetchCron = c.getString(6),
-        lastFetchAt = if (c.isNull(7)) null else c.getLong(7),
-        createdAt = c.getLong(8), updatedAt = c.getLong(9),
+        type = c.getString(4), enabled = c.getInt(5) == 1,
+        lastFetchAt = if (c.isNull(6)) null else c.getLong(6),
+        createdAt = c.getLong(7), updatedAt = c.getLong(8),
     )
 
     private fun cacheFrom(c: Cursor) = CachedEntry(
@@ -404,12 +423,12 @@ class LocalDb private constructor(context: Context) :
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 db.execSQL(
-                    "INSERT INTO subscription(name, uid, url, type, enabled, fetch_cron, " +
-                        "last_fetch_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO subscription(name, uid, url, type, enabled, " +
+                        "last_fetch_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
                     arrayOf<Any?>(
                         o.optString("name"), o.optString("uid"), o.optString("url"),
                         o.optString("type", "api"), if (o.optBoolean("enabled", true)) 1 else 0,
-                        o.optString("fetchCron"), null, now, now,
+                        null, now, now,
                     )
                 )
                 subscriptions++
@@ -518,12 +537,12 @@ class LocalDb private constructor(context: Context) :
     // ---------------------------------------------------------- subscriptions
 
     fun subscriptions(): List<SubItem> = query(
-        "SELECT id,name,uid,url,type,enabled,fetch_cron,last_fetch_at,created_at,updated_at " +
+        "SELECT id,name,uid,url,type,enabled,last_fetch_at,created_at,updated_at " +
             "FROM subscription ORDER BY id"
     ) { subFrom(it) }
 
     fun subscription(id: Long): SubItem? = query(
-        "SELECT id,name,uid,url,type,enabled,fetch_cron,last_fetch_at,created_at,updated_at " +
+        "SELECT id,name,uid,url,type,enabled,last_fetch_at,created_at,updated_at " +
             "FROM subscription WHERE id = ?",
         arrayOf(id.toString())
     ) { subFrom(it) }.firstOrNull()
@@ -533,7 +552,7 @@ class LocalDb private constructor(context: Context) :
             .distinct()
 
     fun subsByUid(uid: String): List<SubItem> = query(
-        "SELECT id,name,uid,url,type,enabled,fetch_cron,last_fetch_at,created_at,updated_at " +
+        "SELECT id,name,uid,url,type,enabled,last_fetch_at,created_at,updated_at " +
             "FROM subscription WHERE uid = ? ORDER BY id",
         arrayOf(uid)
     ) { subFrom(it) }
@@ -548,7 +567,6 @@ class LocalDb private constructor(context: Context) :
                 put("url", s.url)
                 put("type", s.type)
                 put("enabled", if (s.enabled) 1 else 0)
-                put("fetch_cron", s.fetchCron)
                 put("created_at", now)
                 put("updated_at", now)
             }
@@ -561,7 +579,6 @@ class LocalDb private constructor(context: Context) :
                 put("url", s.url)
                 put("type", s.type)
                 put("enabled", if (s.enabled) 1 else 0)
-                put("fetch_cron", s.fetchCron)
                 put("updated_at", now)
             }
             db.update("subscription", values, "id = ?", arrayOf(s.id.toString()))

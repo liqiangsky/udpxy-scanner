@@ -343,7 +343,6 @@ private fun SubscriptionEditorPage(
                         uid = uid.trim(),
                         url = url.trim(),
                         type = type,
-                        fetchCron = "",
                         enabled = enabled,
                     )
                 )
