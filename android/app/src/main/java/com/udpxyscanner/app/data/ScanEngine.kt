@@ -169,6 +169,12 @@ object ScanEngine {
 
     fun isRunning(): Boolean = scanState.value.running
 
+    /** 等待当前订阅拉取协程结束；没有在跑的任务时立即返回。供后台流水线串行编排使用。 */
+    suspend fun awaitSubscriptionsDone() = subJob?.join() ?: Unit
+
+    /** 等待当前扫描 / 复测协程结束；没有在跑的任务时立即返回。供后台流水线串行编排使用。 */
+    suspend fun awaitScanDone() = scanJob?.join() ?: Unit
+
     private suspend fun scanLoop(gen: Int) {
         var index = 0
         var totalValid = 0

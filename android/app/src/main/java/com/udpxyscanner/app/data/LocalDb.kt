@@ -85,12 +85,40 @@ data class SeedStats(
     val cache: Int = 0,
 )
 
+/** 后台自动流水线的可配置项；默认值即代码兜底，不落库也能跑。 */
+data class AutoSettings(
+    val enabled: Boolean = false,
+    val nightWindowEnabled: Boolean = true,
+    val nightStartHour: Int = 22,
+    val nightEndHour: Int = 6,
+    val requireCharging: Boolean = true,
+    val requireWifi: Boolean = true,
+    val resultNotify: Boolean = true,
+)
+
+/** 一轮流水线（手动或自动）的运行记录；status: running / success / skipped / failed。 */
+data class RunRecord(
+    val id: Long = 0,
+    val trigger: String = "manual",
+    val status: String = "running",
+    val phase: String = "",
+    val startedAt: Long = 0,
+    val endedAt: Long? = null,
+    val heartbeatAt: Long = 0,
+    val subsFetched: Int = 0,
+    val hostsScanned: Int = 0,
+    val hostsRechecked: Int = 0,
+    val hostsReported: Int = 0,
+    val skipped: Int = 0,
+    val message: String = "",
+)
+
 class LocalDb private constructor(context: Context) :
     SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
     companion object {
         private const val DB_NAME = "udpxy_scanner.db"
-        private const val DB_VERSION = 5
+        private const val DB_VERSION = 6
         private const val SEED_ASSET = "local_seed.json"
 
         const val KEY_CONCURRENCY = "concurrency"
@@ -102,6 +130,18 @@ class LocalDb private constructor(context: Context) :
         const val KEY_REPORT_LAST_AT = "report_last_at"
         const val KEY_REPORT_RESULT = "report_result"
         const val KEY_SEED_IMPORTED = "seed_imported"
+
+        // 后台自动流水线设置（值都只保存在本机，默认值见 AutoSettings）。
+        const val KEY_AUTO_ENABLED = "auto_enabled"
+        const val KEY_NIGHT_WINDOW_ENABLED = "night_window_enabled"
+        const val KEY_NIGHT_START_HOUR = "night_start_hour"
+        const val KEY_NIGHT_END_HOUR = "night_end_hour"
+        const val KEY_REQUIRE_CHARGING = "require_charging"
+        const val KEY_REQUIRE_WIFI = "require_wifi"
+        const val KEY_RESULT_NOTIFY = "result_notify"
+
+        /** 运行记录最多保留的条数。 */
+        const val RUN_RECORD_LIMIT = 30
 
         /**
          * 数据库专用线程池。
@@ -185,6 +225,22 @@ class LocalDb private constructor(context: Context) :
                 updated_at INTEGER NOT NULL DEFAULT 0)"""
         )
         db.execSQL("CREATE UNIQUE INDEX uq_host ON host(host, target, channel_name)")
+        db.execSQL(
+            """CREATE TABLE run_record (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                trigger TEXT NOT NULL DEFAULT 'manual',
+                status TEXT NOT NULL DEFAULT 'running',
+                phase TEXT NOT NULL DEFAULT '',
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER,
+                heartbeat_at INTEGER NOT NULL,
+                subs_fetched INTEGER NOT NULL DEFAULT 0,
+                hosts_scanned INTEGER NOT NULL DEFAULT 0,
+                hosts_rechecked INTEGER NOT NULL DEFAULT 0,
+                hosts_reported INTEGER NOT NULL DEFAULT 0,
+                skipped INTEGER NOT NULL DEFAULT 0,
+                message TEXT NOT NULL DEFAULT '')"""
+        )
         // 首次建库：同步导入内置的电脑端配置，失败不影响建库
         try {
             val stats = seedInto(db, replace = false)
@@ -204,6 +260,22 @@ class LocalDb private constructor(context: Context) :
         if (oldVersion < 3) backfillConfigRegions(db)
         if (oldVersion < 4) backfillHostRegions(db)
         if (oldVersion < 5) dropSubscriptionCron(db)
+        if (oldVersion < 6) db.execSQL(
+            """CREATE TABLE IF NOT EXISTS run_record (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                trigger TEXT NOT NULL DEFAULT 'manual',
+                status TEXT NOT NULL DEFAULT 'running',
+                phase TEXT NOT NULL DEFAULT '',
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER,
+                heartbeat_at INTEGER NOT NULL,
+                subs_fetched INTEGER NOT NULL DEFAULT 0,
+                hosts_scanned INTEGER NOT NULL DEFAULT 0,
+                hosts_rechecked INTEGER NOT NULL DEFAULT 0,
+                hosts_reported INTEGER NOT NULL DEFAULT 0,
+                skipped INTEGER NOT NULL DEFAULT 0,
+                message TEXT NOT NULL DEFAULT '')"""
+        )
     }
 
     /** v4：主机没有地区时，用同运营商、同频道的配置地区补上。 */
@@ -348,6 +420,35 @@ class LocalDb private constructor(context: Context) :
         query("SELECT value FROM parameter WHERE key = ?", arrayOf(key)) { it.getString(0) }.firstOrNull() ?: def
 
     fun intSetting(key: String, def: Int): Int = setting(key, def.toString()).toIntOrNull() ?: def
+
+    fun boolSetting(key: String, def: Boolean): Boolean =
+        setting(key, if (def) "1" else "0") == "1"
+
+    /** 读取后台流水线设置；小时非法时回落到默认窗口。 */
+    fun autoSettings(): AutoSettings {
+        fun hour(key: String, def: Int) = intSetting(key, def).coerceIn(0, 23)
+        return AutoSettings(
+            enabled = boolSetting(KEY_AUTO_ENABLED, false),
+            nightWindowEnabled = boolSetting(KEY_NIGHT_WINDOW_ENABLED, true),
+            nightStartHour = hour(KEY_NIGHT_START_HOUR, 22),
+            nightEndHour = hour(KEY_NIGHT_END_HOUR, 6),
+            requireCharging = boolSetting(KEY_REQUIRE_CHARGING, true),
+            requireWifi = boolSetting(KEY_REQUIRE_WIFI, true),
+            resultNotify = boolSetting(KEY_RESULT_NOTIFY, true),
+        )
+    }
+
+    fun saveAutoSettings(s: AutoSettings) = setSettings(
+        mapOf(
+            KEY_AUTO_ENABLED to if (s.enabled) "1" else "0",
+            KEY_NIGHT_WINDOW_ENABLED to if (s.nightWindowEnabled) "1" else "0",
+            KEY_NIGHT_START_HOUR to s.nightStartHour.coerceIn(0, 23).toString(),
+            KEY_NIGHT_END_HOUR to s.nightEndHour.coerceIn(0, 23).toString(),
+            KEY_REQUIRE_CHARGING to if (s.requireCharging) "1" else "0",
+            KEY_REQUIRE_WIFI to if (s.requireWifi) "1" else "0",
+            KEY_RESULT_NOTIFY to if (s.resultNotify) "1" else "0",
+        )
+    )
 
     fun setSettings(values: Map<String, String>) = synchronized(writeLock) {
         val db = writableDatabase
@@ -860,6 +961,104 @@ class LocalDb private constructor(context: Context) :
             arrayOf<Any>(delay, System.currentTimeMillis() / 1000, id)
         )
     }
+
+    // ------------------------------------------------------------- run records
+
+    private fun runFrom(c: Cursor) = RunRecord(
+        id = c.getLong(0), trigger = c.getString(1), status = c.getString(2),
+        phase = c.getString(3), startedAt = c.getLong(4),
+        endedAt = if (c.isNull(5)) null else c.getLong(5),
+        heartbeatAt = c.getLong(6), subsFetched = c.getInt(7),
+        hostsScanned = c.getInt(8), hostsRechecked = c.getInt(9),
+        hostsReported = c.getInt(10), skipped = c.getInt(11), message = c.getString(12),
+    )
+
+    private val runColumns =
+        "id,trigger,status,phase,started_at,ended_at,heartbeat_at,subs_fetched," +
+            "hosts_scanned,hosts_rechecked,hosts_reported,skipped,message"
+
+    /** 新开一轮运行记录（running），并把历史记录裁剪到最近 [RUN_RECORD_LIMIT] 条，返回新记录 id。 */
+    fun startRunRecord(trigger: String): Long = synchronized(writeLock) {
+        val now = System.currentTimeMillis() / 1000
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put("trigger", trigger)
+            put("status", "running")
+            put("phase", "启动")
+            put("started_at", now)
+            put("heartbeat_at", now)
+            put("message", "")
+        }
+        val id = db.insert("run_record", null, values)
+        db.execSQL(
+            "DELETE FROM run_record WHERE id NOT IN " +
+                "(SELECT id FROM run_record ORDER BY id DESC $RUN_RECORD_LIMIT)"
+        )
+        id
+    }
+
+    /** 更新一轮运行的阶段、心跳时间与累计计数（计数由调用方按累计值传入）。 */
+    fun updateRunProgress(
+        id: Long,
+        phase: String,
+        subsFetched: Int,
+        hostsScanned: Int,
+        hostsRechecked: Int,
+        hostsReported: Int,
+        skipped: Int,
+    ) = synchronized(writeLock) {
+        val now = System.currentTimeMillis() / 1000
+        writableDatabase.update(
+            "run_record",
+            ContentValues().apply {
+                put("phase", phase)
+                put("heartbeat_at", now)
+                put("subs_fetched", subsFetched)
+                put("hosts_scanned", hostsScanned)
+                put("hosts_rechecked", hostsRechecked)
+                put("hosts_reported", hostsReported)
+                put("skipped", skipped)
+            },
+            "id = ?",
+            arrayOf(id.toString())
+        )
+    }
+
+    /** 结束一轮运行：写结束时间、最终状态、说明与累计计数。 */
+    fun finishRunRecord(
+        id: Long,
+        status: String,
+        message: String,
+        subsFetched: Int,
+        hostsScanned: Int,
+        hostsRechecked: Int,
+        hostsReported: Int,
+        skipped: Int,
+    ) = synchronized(writeLock) {
+        val now = System.currentTimeMillis() / 1000
+        writableDatabase.update(
+            "run_record",
+            ContentValues().apply {
+                put("status", status)
+                put("ended_at", now)
+                put("message", message)
+                put("subs_fetched", subsFetched)
+                put("hosts_scanned", hostsScanned)
+                put("hosts_rechecked", hostsRechecked)
+                put("hosts_reported", hostsReported)
+                put("skipped", skipped)
+            },
+            "id = ?",
+            arrayOf(id.toString())
+        )
+    }
+
+    fun runRecords(limit: Int = RUN_RECORD_LIMIT): List<RunRecord> = query(
+        "SELECT $runColumns FROM run_record ORDER BY id DESC LIMIT $limit"
+    ) { runFrom(it) }
+
+    fun lastRunRecord(): RunRecord? =
+        query("SELECT $runColumns FROM run_record ORDER BY id DESC LIMIT 1") { runFrom(it) }.firstOrNull()
 
     // ----------------------------------------------------------------- counts
 

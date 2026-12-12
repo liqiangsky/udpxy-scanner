@@ -93,6 +93,41 @@ object Reporter {
         }
     }
 
+    /**
+     * 后台可等待上报入口：在调用方协程里直接 await，不驱动界面 running 状态、不发 Toast 事件，
+     * 也不占用 [running] 防重标志（防重由调用方流水线保证）。persist=true 时把上次上报时间与结果
+     * 写入设置，供后台流水线使用。
+     */
+    suspend fun pushOnce(db: LocalDb, repoRaw: String, tokenRaw: String, persist: Boolean = true): Result {
+        val repo = repoRaw.trim()
+        val token = tokenRaw.trim()
+        val res = try {
+            doPush(db, repo, token)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.e("主机上报异常：${e.message}")
+            Result(false, "上报异常：${e.message ?: "未知错误"}")
+        }
+        if (persist) {
+            val now = System.currentTimeMillis() / 1000
+            val msg = if (res.ok) "成功" else res.message
+            try {
+                withContext(LocalDb.DbIo) {
+                    db.setSettings(
+                        mapOf(
+                            LocalDb.KEY_REPORT_LAST_AT to now.toString(),
+                            LocalDb.KEY_REPORT_RESULT to msg,
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                AppLog.w("写上报记录失败：${e.message}")
+            }
+        }
+        return res
+    }
+
     /** 后台开始上报：先保存仓库与 Token，完成后把时间与结果落库并更新 uiState；页面退出不影响。 */
     fun start(db: LocalDb, repoRaw: String, tokenRaw: String) {
         if (check(repoRaw, tokenRaw) != null) return
@@ -111,7 +146,7 @@ object Reporter {
                         )
                     )
                 }
-                res = doPush(db, repo, token)
+                res = pushOnce(db, repo, token, persist = false)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 running = false
                 _uiState.value = _uiState.value.copy(running = false)
