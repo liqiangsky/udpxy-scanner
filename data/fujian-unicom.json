@@ -1,1 +1,1 @@
-{"region": "福建", "operator": "中国联通", "exportedAt": 1798372951, "count": 1, "hosts": [{"host": "112.109.206.250:9999", "region": "福建", "operator": "中国联通", "channelName": "福建综合", "target": "239.255.40.148:8208", "createdAt": 1798355630, "updatedAt": 1798372841}]}
+{"region": "福建", "operator": "中国联通", "exportedAt": 1798383694, "count": 1, "hosts": [{"host": "112.109.206.250:9999", "region": "福建", "operator": "中国联通", "channelName": "福建综合", "target": "239.255.40.148:8208", "createdAt": 1798355630, "updatedAt": 1798383580}]}
