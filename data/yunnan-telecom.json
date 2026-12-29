@@ -1,1 +1,1 @@
-{"region": "云南", "operator": "中国电信", "exportedAt": 1798510412, "count": 1, "hosts": [{"host": "106.59.3.189:55555", "region": "云南", "operator": "中国电信", "channelName": "云南都市", "target": "239.200.200.12:8844", "createdAt": 1798365912, "updatedAt": 1798510340}]}
+{"region": "云南", "operator": "中国电信", "exportedAt": 1798524792, "count": 1, "hosts": [{"host": "106.59.3.189:55555", "region": "云南", "operator": "中国电信", "channelName": "云南都市", "target": "239.200.200.12:8844", "createdAt": 1798365912, "updatedAt": 1798524729}]}
